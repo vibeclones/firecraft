@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1"/>
+    <meta name="description" content="FireCraft is an open source raster and vector graphics editor. This WebAssembly build runs in your browser."/>
+    <meta name="theme-color" content="#282828"/>
+    <meta name="mobile-web-app-capable" content="yes"/>
+    <meta name="apple-mobile-web-app-capable" content="yes"/>
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
+    <title>FireCraft — Open Source Raster and Vector Graphics Editor</title>
+    <link rel="icon" href="favicon.png" type="image/png">
+    <link rel="manifest" href="manifest.webmanifest">
+    <style>
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background: #282828;
+            color: #f3f3f3;
+            font: 15px/1.5 system-ui, sans-serif;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        #firecraft-canvas {
+            width: 100%;
+            height: 100%;
+            display: block;
+            user-select: none;
+            -webkit-user-select: none;
+            -webkit-user-drag: none;
+            touch-action: none;
+        }
+        #firecraft-canvas:focus-visible {
+            outline: 2px solid #E8A33D;
+            outline-offset: -2px;
+        }
+        #firecraft-fallback {
+            display: grid;
+            box-sizing: border-box;
+            width: 100%;
+            height: 100%;
+            place-content: center;
+            padding: 24px;
+            text-align: center;
+        }
+        #firecraft-startup-error {
+            position: fixed;
+            inset: 0;
+            display: grid;
+            place-content: center;
+            gap: 12px;
+            padding: 24px;
+            background: #282828;
+            color: #f3f3f3;
+            font: 15px/1.5 system-ui, sans-serif;
+            text-align: center;
+        }
+        #firecraft-startup-error[hidden] {
+            display: none;
+        }
+    </style>
+</head>
+<body>
+<canvas id="firecraft-canvas" draggable="false" aria-label="FireCraft editor canvas" aria-describedby="firecraft-fallback">
+    <span id="firecraft-fallback">
+        FireCraft is an open source raster and vector graphics editor inspired by Adobe Fireworks.
+        It requires WebAssembly and WebGL2 in your browser.
+    </span>
+</canvas>
+<div id="firecraft-startup-error" role="alert" aria-live="assertive" hidden></div>
+<script type="module">
+    const fcCanvas = document.getElementById('firecraft-canvas');
+    if (fcCanvas) {
+        fcCanvas.addEventListener('dragstart', (e) => e.preventDefault());
+        fcCanvas.addEventListener('selectstart', (e) => e.preventDefault());
+    }
+    let deferredInstallPrompt = null;
+    window.addEventListener('beforeinstallprompt', (e) => {
+        e.preventDefault();
+        deferredInstallPrompt = e;
+    });
+    window.__firecraftInstallPwa = async () => {
+        if (!deferredInstallPrompt) return false;
+        deferredInstallPrompt.prompt();
+        const choice = await deferredInstallPrompt.userChoice;
+        deferredInstallPrompt = null;
+        return choice && choice.outcome === 'accepted';
+    };
+    window.__firecraftToggleFullscreen = () => {
+        if (!document.fullscreenElement) {
+            document.documentElement.requestFullscreen?.().catch(() => {});
+        } else {
+            document.exitFullscreen?.().catch(() => {});
+        }
+    };
+    window.__firecraftUpdateResult = null;
+    window.__firecraftCheckForUpdate = async (currentVersion) => {
+        const parseSemver = (v) => {
+            const clean = String(v || '').replace(/^v/, '').split(/[-+]/)[0];
+            const p = clean.split('.').map((n) => parseInt(n, 10) || 0);
+            return [p[0] || 0, p[1] || 0, p[2] || 0];
+        };
+        const isNewer = (a, b) => {
+            const pa = parseSemver(a), pb = parseSemver(b);
+            for (let i = 0; i < 3; i++) {
+                if (pa[i] !== pb[i]) return pa[i] > pb[i];
+            }
+            return false;
+        };
+        let swUpdated = false;
+        try {
+            if ('serviceWorker' in navigator) {
+                const regs = await navigator.serviceWorker.getRegistrations();
+                for (const reg of regs) {
+                    await reg.update();
+                    if (reg.waiting || reg.installing) swUpdated = true;
+                }
+            }
+        } catch (_) {}
+        try {
+            const resp = await fetch('https://api.github.com/repos/aliasfoxkde/FireCraft/releases/latest', {
+                cache: 'no-store',
+                headers: { 'Accept': 'application/vnd.github+json' },
+            });
+            if (resp.ok) {
+                const data = await resp.json();
+                const tag = data.tag_name || '';
+                const url = data.html_url || 'https://github.com/aliasfoxkde/FireCraft/releases/latest';
+                if (tag && isNewer(tag, currentVersion)) {
+                    window.__firecraftUpdateResult = JSON.stringify({
+                        status: `Update available: ${tag} (installed: v${currentVersion}) — click "Update & Reload PWA" to refresh.`,
+                        latestTag: tag,
+                        releaseUrl: url,
+                    });
+                    return;
+                }
+                if (tag) {
+                    window.__firecraftUpdateResult = JSON.stringify({
+                        status: swUpdated
+                            ? `New PWA bundle ready (${tag}) — click "Update & Reload PWA" to apply.`
+                            : `You are up to date (${tag}).`,
+                        latestTag: tag,
+                        releaseUrl: url,
+                    });
+                    return;
+                }
+            }
+        } catch (_) {}
+        window.__firecraftUpdateResult = JSON.stringify({
+            status: swUpdated
+                ? `New PWA bundle ready — click "Update & Reload PWA" to apply.`
+                : `Current web build: v${currentVersion} (offline or API rate-limited).`,
+            latestTag: '',
+            releaseUrl: 'https://github.com/aliasfoxkde/FireCraft/releases/latest',
+        });
+    };
+    window.__firecraftApplyPwaUpdate = async () => {
+        try {
+            if ('caches' in window) {
+                const keys = await caches.keys();
+                await Promise.all(keys.map((k) => caches.delete(k)));
+            }
+            if ('serviceWorker' in navigator) {
+                const regs = await navigator.serviceWorker.getRegistrations();
+                await Promise.all(regs.map((r) => r.unregister()));
+            }
+        } catch (_) {}
+        const url = new URL(window.location.href);
+        url.searchParams.set('pwa_updated', String(Date.now()));
+        window.location.replace(url.toString());
+    };
+    if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.register('./sw.js').catch(() => {});
+    }
+    import init from './firecraft.js';
+    init({ module_or_path: './firecraft_bg.wasm' }).catch((error) => {
+        console.error('FireCraft WebAssembly failed to initialize', error);
+        const message = document.getElementById('firecraft-startup-error');
+        if (message) {
+            message.textContent = 'FireCraft could not load. Refresh the page or use a browser with WebAssembly and WebGL2 enabled.';
+            message.hidden = false;
+        }
+    });
+</script>
+</body>
+</html>
